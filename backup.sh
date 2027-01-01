@@ -141,7 +141,7 @@ backup_openhab() {
         log "  Creating openHAB backup via CLI..."
         openhab-cli backup --backup /tmp/openhab_backup.zip || log "  WARNING: openHAB CLI backup failed"
         if [[ -f /tmp/openhab_backup.zip ]]; then
-            mv /tmp/openhab_backup.zip "$BACKUP_DIR/"
+            mv /tmp/openhab_backup.zip "$BACKUP_DIR/openhab/"
         fi
     fi
 }
