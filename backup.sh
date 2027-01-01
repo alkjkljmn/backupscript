@@ -215,10 +215,19 @@ backup_paperless() {
     project=$(basename "/home/heiko/paperless-ngx" | tr '[:upper:]' '[:lower:]')
     
     local pg_container
-    pg_container=$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter "ancestor=postgres" 2>/dev/null | head -1)
+    pg_container=$(docker ps -q --filter "label=com.docker.compose.project=$project" 2>/dev/null | while read -r cid; do
+        if docker inspect -f '{{.Config.Image}}' "$cid" 2>/dev/null | grep -q postgres; then
+            echo "$cid"
+            break
+        fi
+    done)
     
     if [[ -z "$pg_container" ]]; then
-        pg_container=$(docker ps -q --filter "name=postgres" 2>/dev/null | head -1)
+        pg_container=$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=db" 2>/dev/null | head -1)
+    fi
+    
+    if [[ -z "$pg_container" ]]; then
+        pg_container=$(docker ps --format '{{.ID}} {{.Names}} {{.Image}}' 2>/dev/null | grep -i postgres | awk '{print $1}' | head -1)
     fi
     
     if [[ -z "$pg_container" ]]; then
