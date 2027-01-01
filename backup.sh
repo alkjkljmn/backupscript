@@ -162,16 +162,43 @@ backup_docker_service() {
     # Backup compose files and .env
     rsync_backup "$compose_dir/" "$BACKUP_DIR/$service_name/config/"
     
-    # Backup Docker volumes for this service
-    local volumes
-    volumes=$(docker inspect "$service_name" --format '{{ range .Mounts }}{{ .Name }}{{ "\n" }}{{ end }}' 2>/dev/null || true)
+    # Find running containers of this compose project
+    local project
+    project=$(basename "$compose_dir" | tr '[:upper:]' '[:lower:]')
+    local containers
+    containers=$(docker ps -q --filter "label=com.docker.compose.project=$project" 2>/dev/null)
     
-    for volume in $volumes; do
-        if [[ -n "$volume" ]]; then
-            log "  Backing up Docker volume: $volume"
-            docker run --rm -v "$volume:/data:ro" -v "$BACKUP_DIR/$service_name/volumes:/backup" \
-                alpine tar czf "/backup/${volume}.tar.gz" -C /data .
-        fi
+    if [[ -z "$containers" ]]; then
+        containers=$(docker ps -q --filter "name=^/${service_name}" 2>/dev/null)
+    fi
+    
+    if [[ -z "$containers" ]]; then
+        log "  WARNING: No running containers found for '$service_name', skipping volumes"
+        return 0
+    fi
+    
+    # Backup all mounts (named volumes and bind mounts) of each container
+    local cid
+    for cid in $containers; do
+        local mounts
+        mounts=$(docker inspect "$cid" --format '{{ range .Mounts }}{{ .Type }}|{{ .Name }}|{{ .Source }}{{ "\n" }}{{ end }}' 2>/dev/null)
+        
+        local type name source
+        while IFS='|' read -r type name source; do
+            [[ -z "$type" ]] && continue
+            if [[ "$type" == "volume" && -n "$name" ]]; then
+                log "  Backing up Docker volume: $name"
+                docker run --rm -v "$name:/data:ro" -v "$BACKUP_DIR/$service_name/volumes:/backup" \
+                    alpine tar czf "/backup/${name}.tar.gz" -C /data . 2>/dev/null || \
+                    log "  WARNING: Failed to backup volume $name"
+            elif [[ "$type" == "bind" && -n "$source" && -d "$source" ]]; then
+                log "  Backing up bind mount: $source"
+                local safe_name
+                safe_name=$(echo "$source" | sed 's|^/||; s|/|_|g')
+                mkdir -p "$BACKUP_DIR/$service_name/volumes/$safe_name"
+                rsync_backup "$source/" "$BACKUP_DIR/$service_name/volumes/$safe_name/"
+            fi
+        done <<< "$mounts"
     done
 }
 
