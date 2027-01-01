@@ -418,13 +418,15 @@ backup_phoscon() {
     log "Backing up Phoscon/deCONZ..."
     mkdir -p "$BACKUP_DIR/phoscon"
     
-    local dirs=("/var/lib/deconz" "/etc/deconz")
+    local dirs=("/home/openhabian/.local/share/dresden-elektronik/deCONZ")
     
     for dir in "${dirs[@]}"; do
         if [[ -d "$dir" ]]; then
             log "  Backing up $dir"
             mkdir -p "$BACKUP_DIR/phoscon$dir"
             rsync_backup "$dir/" "$BACKUP_DIR/phoscon$dir/"
+        else
+            log "  WARNING: $dir not found, skipping"
         fi
     done
     
@@ -432,10 +434,11 @@ backup_phoscon() {
 Phoscon/deCONZ Restore
 ======================
 
-1. Stoppe deCONZ
-2. Kopiere var/lib/deconz/ nach /var/lib/deconz/
-3. Kopiere etc/deconz/ nach /etc/deconz/
-4. Starte deCONZ
+1. Stoppe deCONZ: sudo systemctl stop deconz
+2. Kopiere den Inhalt von .local/share/dresden-elektronik/deCONZ/
+   nach /home/openhabian/.local/share/dresden-elektronik/deCONZ/
+   (inkl. zll.db, config.ini, cert.pem, key.pem)
+3. Starte deCONZ: sudo systemctl start deconz
 EOF
 }
 
