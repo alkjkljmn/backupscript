@@ -105,6 +105,20 @@ create_backup_dir() {
     mkdir -p "$BACKUP_DIR"
 }
 
+# rsync wrapper: tolerate exit code 24 (files vanished during transfer)
+rsync_backup() {
+    rsync -a "$@" || {
+        local code=$?
+        if [[ $code -eq 24 ]]; then
+            log "  WARNING: Some files changed during backup (rsync code 24), continuing..."
+            return 0
+        else
+            log "  ERROR: rsync failed with code $code"
+            return $code
+        fi
+    }
+}
+
 backup_openhab() {
     log "Backing up openHAB..."
     mkdir -p "$BACKUP_DIR/openhab"
@@ -115,7 +129,7 @@ backup_openhab() {
     for dir in "${dirs[@]}"; do
         if [[ -d "$dir" ]]; then
             log "  Backing up $dir"
-            rsync -a --exclude='*.log' "$dir/" "$BACKUP_DIR/openhab/$(basename $dir)/"
+            rsync_backup --exclude='*.log' "$dir/" "$BACKUP_DIR/openhab/$(basename $dir)/"
         else
             log "  WARNING: $dir not found, skipping"
         fi
@@ -145,7 +159,7 @@ backup_docker_service() {
     mkdir -p "$BACKUP_DIR/$service_name/config" "$BACKUP_DIR/$service_name/volumes"
     
     # Backup compose files and .env
-    rsync -a "$compose_dir/" "$BACKUP_DIR/$service_name/config/"
+    rsync_backup "$compose_dir/" "$BACKUP_DIR/$service_name/config/"
     
     # Backup Docker volumes for this service
     local volumes
@@ -177,7 +191,7 @@ backup_grafana() {
     for dir in "${dirs[@]}"; do
         if [[ -d "$dir" ]]; then
             log "  Backing up $dir"
-            rsync -a "$dir/" "$BACKUP_DIR/grafana/$(basename $dir)/"
+            rsync_backup "$dir/" "$BACKUP_DIR/grafana/$(basename $dir)/"
         fi
     done
 }
@@ -192,7 +206,7 @@ backup_influxdb() {
         influx backup -portable "$BACKUP_DIR/influxdb/" || log "  WARNING: InfluxDB backup failed"
     elif [[ -d "/var/lib/influxdb" ]]; then
         log "  Backing up /var/lib/influxdb"
-        rsync -a /var/lib/influxdb/ "$BACKUP_DIR/influxdb/data/"
+        rsync_backup /var/lib/influxdb/ "$BACKUP_DIR/influxdb/data/"
     else
         log "  WARNING: InfluxDB not found, skipping"
     fi
@@ -207,7 +221,7 @@ backup_pihole() {
     for dir in "${dirs[@]}"; do
         if [[ -d "$dir" ]]; then
             log "  Backing up $dir"
-            rsync -a "$dir/" "$BACKUP_DIR/pihole/$(basename $dir)/"
+            rsync_backup "$dir/" "$BACKUP_DIR/pihole/$(basename $dir)/"
         fi
     done
     
@@ -227,7 +241,7 @@ backup_phoscon() {
     for dir in "${dirs[@]}"; do
         if [[ -d "$dir" ]]; then
             log "  Backing up $dir"
-            rsync -a "$dir/" "$BACKUP_DIR/phoscon/$(basename $dir)/"
+            rsync_backup "$dir/" "$BACKUP_DIR/phoscon/$(basename $dir)/"
         fi
     done
 }
