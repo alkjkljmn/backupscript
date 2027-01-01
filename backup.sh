@@ -11,7 +11,7 @@ set -euo pipefail
 # ============ CONFIGURATION ============
 
 NAS_SHARE="//ds418.local/homes/heiko/Backup/openhabian"
-MOUNT_POINT="/mnt/nas-backup"
+MOUNT_POINT="/home/heiko/NAS/openhabianbackup/"
 CREDENTIALS_FILE="/etc/openhabian-backup/nas-credentials"
 LOG_FILE="/var/log/openhabian-backup.log"
 BACKUP_RETENTION_DAYS=30
