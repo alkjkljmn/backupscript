@@ -200,15 +200,40 @@ backup_influxdb() {
     log "Backing up InfluxDB..."
     mkdir -p "$BACKUP_DIR/influxdb"
     
-    # InfluxDB backup via CLI
-    if command -v influx &> /dev/null; then
-        log "  Creating InfluxDB backup via CLI..."
-        influx backup -portable "$BACKUP_DIR/influxdb/" || log "  WARNING: InfluxDB backup failed"
-    elif [[ -d "/var/lib/influxdb" ]]; then
-        log "  Backing up /var/lib/influxdb"
-        rsync_backup /var/lib/influxdb/ "$BACKUP_DIR/influxdb/data/"
-    else
-        log "  WARNING: InfluxDB not found, skipping"
+    local backed_up=false
+    
+    # InfluxDB 1.x: influxd backup
+    if command -v influxd &> /dev/null; then
+        log "  Trying influxd backup (1.x)..."
+        if influxd backup -portable "$BACKUP_DIR/influxdb/" 2>/dev/null; then
+            backed_up=true
+        else
+            log "  influxd backup failed, trying alternatives"
+        fi
+    fi
+    
+    # InfluxDB 2.x: influx backup
+    if [[ "$backed_up" == false ]] && command -v influx &> /dev/null; then
+        log "  Trying influx backup (2.x)..."
+        if influx backup -portable "$BACKUP_DIR/influxdb/" 2>/dev/null; then
+            backed_up=true
+        fi
+    fi
+    
+    # Fallback: copy data directory
+    if [[ "$backed_up" == false ]]; then
+        for dir in /var/lib/influxdb /var/lib/influxdb2; do
+            if [[ -d "$dir" ]]; then
+                log "  Backing up $dir"
+                rsync_backup "$dir/" "$BACKUP_DIR/influxdb/data/"
+                backed_up=true
+                break
+            fi
+        done
+    fi
+    
+    if [[ "$backed_up" == false ]]; then
+        log "  WARNING: InfluxDB not found or backup failed, skipping"
     fi
 }
 
@@ -224,12 +249,6 @@ backup_pihole() {
             rsync_backup "$dir/" "$BACKUP_DIR/pihole/$(basename $dir)/"
         fi
     done
-    
-    # Pi-hole teleporter backup
-    if command -v pihole &> /dev/null; then
-        log "  Creating Pi-hole teleporter backup..."
-        pihole -a -t "$BACKUP_DIR/pihole/teleporter.zip" || log "  WARNING: Pi-hole teleporter failed"
-    fi
 }
 
 backup_phoscon() {
