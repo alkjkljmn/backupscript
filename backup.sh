@@ -10,7 +10,7 @@ set -euo pipefail
 
 # ============ CONFIGURATION ============
 
-NAS_SHARE="//ds418.local/homes/heiko/Backup/openhabian"
+NAS_SHARE="//ds418.local/homes/heiko/Backup/openhabian/Script"
 MOUNT_POINT="/home/heiko/NAS/openhabianbackup/"
 CREDENTIALS_FILE="/etc/openhabian-backup/nas-credentials"
 LOG_FILE="/var/log/openhabian-backup.log"
@@ -63,10 +63,26 @@ mount_nas() {
     fi
     
     mkdir -p "$MOUNT_POINT"
-    mount -t cifs "$NAS_SHARE" "$MOUNT_POINT" \
-        -o "credentials=$CREDENTIALS_FILE,vers=3.0,uid=$(id -u),gid=$(id -g)"
     
-    log "NAS mounted successfully"
+    # Try SMB versions in order: 3.0, 2.1, 2.0, 1.0
+    local versions="3.0 2.1 2.0 1.0"
+    local vers
+    
+    for vers in $versions; do
+        log "  Trying SMB version $vers..."
+        if mount -t cifs "$NAS_SHARE" "$MOUNT_POINT" \
+            -o "credentials=$CREDENTIALS_FILE,vers=$vers,uid=$(id -u),gid=$(id -g)" 2>/dev/null; then
+            log "NAS mounted successfully with SMB $vers"
+            return 0
+        fi
+    done
+    
+    log "ERROR: Failed to mount NAS with all SMB versions (tried: $versions)"
+    log "Please check:"
+    log "  1. NAS is reachable: ping ds418.local"
+    log "  2. SMB is enabled on NAS (Control Panel > File Services > SMB)"
+    log "  3. Credentials are correct"
+    return 1
 }
 
 umount_nas() {
