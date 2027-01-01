@@ -119,6 +119,12 @@ rsync_backup() {
     }
 }
 
+write_restore_note() {
+    local target_dir=$1
+    mkdir -p "$target_dir"
+    cat > "$target_dir/RESTORE.txt"
+}
+
 backup_openhab() {
     log "Backing up openHAB..."
     mkdir -p "$BACKUP_DIR/openhab"
@@ -144,6 +150,20 @@ backup_openhab() {
             mv /tmp/openhab_backup.zip "$BACKUP_DIR/openhab/"
         fi
     fi
+    
+    write_restore_note "$BACKUP_DIR/openhab" <<'EOF'
+openHAB Restore
+===============
+
+Option A - CLI Backup (openhab_backup.zip):
+  openhab-cli restore --backup openhab_backup.zip
+
+Option B - Manuelle Dateien:
+  1. Stoppe openHAB: sudo systemctl stop openhab
+  2. Kopiere etc/openhab/ nach /etc/openhab/
+  3. Kopiere var/lib/openhab/ nach /var/lib/openhab/
+  4. Starte openHAB: sudo systemctl start openhab
+EOF
 }
 
 backup_docker_service() {
@@ -203,6 +223,23 @@ backup_docker_service() {
             fi
         done <<< "$mounts"
     done
+    
+    write_restore_note "$BACKUP_DIR/$service_name" <<EOF
+$service_name Restore
+=====================
+
+1. Config:
+   Kopiere config/ nach $compose_dir/
+
+2. Volumes (in volumes/):
+   - .tar.gz Dateien: docker volume create <name>, dann:
+     docker run --rm -v <name>:/data:ro -v \$(pwd)/volumes:/backup \\
+       alpine tar xzf /backup/<name>.tar.gz -C /data
+   - Verzeichnisse (z.B. home_heiko_...): Inhalt zurück zum Originalpfad kopieren
+
+3. Container starten:
+   cd $compose_dir && docker compose up -d
+EOF
 }
 
 backup_opentodo() {
@@ -211,6 +248,22 @@ backup_opentodo() {
 
 backup_paperless() {
     backup_docker_service "paperless-ngx" "/home/heiko/paperless-ngx"
+    
+    write_restore_note "$BACKUP_DIR/paperless-ngx" <<'EOF'
+Paperless-ngx Restore
+=====================
+
+1. Postgres Database (paperless-db.dump):
+   docker exec <postgres-container> pg_restore -U paperless -d paperless -Fc < paperless-db.dump
+
+2. Dateien (siehe auch RESTORE.txt im übergeordneten Docker-Abschnitt):
+   - config/ nach /home/heiko/paperless-ngx/ kopieren
+   - volumes/home_heiko_paperless-ngx_media/ nach /home/heiko/paperless-ngx/media/
+   - volumes/home_heiko_paperless-ngx_consume/ nach /home/heiko/paperless-ngx/consume/
+
+3. Container starten:
+   cd /home/heiko/paperless-ngx && docker compose up -d
+EOF
     
     # Postgres database dump
     log "Creating Paperless Postgres dump..."
@@ -265,6 +318,16 @@ backup_grafana() {
             rsync_backup "$dir/" "$BACKUP_DIR/grafana$dir/"
         fi
     done
+    
+    write_restore_note "$BACKUP_DIR/grafana" <<'EOF'
+Grafana Restore
+===============
+
+1. Stoppe Grafana: sudo systemctl stop grafana-server
+2. Kopiere var/lib/grafana/ nach /var/lib/grafana/
+3. Kopiere etc/grafana/ nach /etc/grafana/
+4. Starte Grafana: sudo systemctl start grafana-server
+EOF
 }
 
 backup_influxdb() {
@@ -306,6 +369,19 @@ backup_influxdb() {
     if [[ "$backed_up" == false ]]; then
         log "  WARNING: InfluxDB not found or backup failed, skipping"
     fi
+    
+    write_restore_note "$BACKUP_DIR/influxdb" <<'EOF'
+InfluxDB Restore
+================
+
+Variante A - Portable Backup (.manifest + .tar.gz Dateien):
+  influxd restore -portable ./influxdb/
+
+Variante B - Datenverzeichnis (data/):
+  1. Stoppe InfluxDB
+  2. Kopiere data/ nach /var/lib/influxdb/ (1.x) oder /var/lib/influxdb2/ (2.x)
+  3. Starte InfluxDB
+EOF
 }
 
 backup_pihole() {
@@ -321,6 +397,16 @@ backup_pihole() {
             rsync_backup "$dir/" "$BACKUP_DIR/pihole$dir/"
         fi
     done
+    
+    write_restore_note "$BACKUP_DIR/pihole" <<'EOF'
+Pi-hole Restore
+===============
+
+1. Stoppe Pi-hole
+2. Kopiere etc/pihole/ nach /etc/pihole/ (inkl. gravity.db)
+3. Kopiere var/www/html/admin/ nach /var/www/html/admin/
+4. Starte Pi-hole
+EOF
 }
 
 backup_phoscon() {
@@ -336,6 +422,16 @@ backup_phoscon() {
             rsync_backup "$dir/" "$BACKUP_DIR/phoscon$dir/"
         fi
     done
+    
+    write_restore_note "$BACKUP_DIR/phoscon" <<'EOF'
+Phoscon/deCONZ Restore
+======================
+
+1. Stoppe deCONZ
+2. Kopiere var/lib/deconz/ nach /var/lib/deconz/
+3. Kopiere etc/deconz/ nach /etc/deconz/
+4. Starte deCONZ
+EOF
 }
 
 cleanup_old_backups() {
