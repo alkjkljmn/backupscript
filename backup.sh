@@ -208,6 +208,36 @@ backup_opentodo() {
 
 backup_paperless() {
     backup_docker_service "paperless-ngx" "/home/heiko/paperless-ngx"
+    
+    # Postgres database dump
+    log "Creating Paperless Postgres dump..."
+    local project
+    project=$(basename "/home/heiko/paperless-ngx" | tr '[:upper:]' '[:lower:]')
+    
+    local pg_container
+    pg_container=$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter "ancestor=postgres" 2>/dev/null | head -1)
+    
+    if [[ -z "$pg_container" ]]; then
+        pg_container=$(docker ps -q --filter "name=postgres" 2>/dev/null | head -1)
+    fi
+    
+    if [[ -z "$pg_container" ]]; then
+        log "  WARNING: Postgres container not found, skipping database dump"
+        return 0
+    fi
+    
+    local dbname dbuser
+    dbname=$(docker exec "$pg_container" env 2>/dev/null | grep -oP 'POSTGRES_DB=\K.*' || echo "paperless")
+    dbuser=$(docker exec "$pg_container" env 2>/dev/null | grep -oP 'POSTGRES_USER=\K.*' || echo "paperless")
+    
+    log "  Dumping database '$dbname' as user '$dbuser'..."
+    mkdir -p "$BACKUP_DIR/paperless-ngx"
+    if docker exec "$pg_container" pg_dump -U "$dbuser" -Fc "$dbname" 2>/dev/null > "$BACKUP_DIR/paperless-ngx/paperless-db.dump"; then
+        log "  Postgres dump saved to paperless-db.dump"
+    else
+        log "  WARNING: Postgres dump failed"
+        rm -f "$BACKUP_DIR/paperless-ngx/paperless-db.dump"
+    fi
 }
 
 backup_grafana() {
