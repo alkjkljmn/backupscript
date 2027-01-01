@@ -180,10 +180,12 @@ backup_docker_service() {
     mkdir -p "$BACKUP_DIR/$service_name/config" "$BACKUP_DIR/$service_name/volumes"
     
     # Backup compose files and .env, excluding heavy directories
+    log "  [$service_name] Config rsync started..."
     rsync_backup --exclude='node_modules/' --exclude='.venv/' --exclude='venv/' \
         --exclude='__pycache__/' --exclude='.git/' --exclude='dist/' \
         --exclude='build/' --exclude='.next/' \
         "$compose_dir/" "$BACKUP_DIR/$service_name/config/"
+    log "  [$service_name] Config rsync done, finding containers..."
     
     # Find running containers of this compose project
     local project
@@ -194,6 +196,7 @@ backup_docker_service() {
     if [[ -z "$containers" ]]; then
         containers=$(docker ps -q --filter "name=^/${service_name}" 2>/dev/null)
     fi
+    log "  [$service_name] Found containers: ${containers:-none}"
     
     if [[ -z "$containers" ]]; then
         log "  WARNING: No running containers found for '$service_name', skipping volumes"
