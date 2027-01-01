@@ -179,13 +179,15 @@ backup_docker_service() {
     
     mkdir -p "$BACKUP_DIR/$service_name/config" "$BACKUP_DIR/$service_name/volumes"
     
-    # Backup compose files and .env, excluding heavy directories
-    log "  [$service_name] Config rsync started..."
-    rsync_backup --exclude='node_modules/' --exclude='.venv/' --exclude='venv/' \
-        --exclude='__pycache__/' --exclude='.git/' --exclude='dist/' \
-        --exclude='build/' --exclude='.next/' \
-        "$compose_dir/" "$BACKUP_DIR/$service_name/config/"
-    log "  [$service_name] Config rsync done, finding containers..."
+    # Backup only docker-compose and env files (not the full source tree)
+    log "  [$service_name] Copying config files..."
+    find "$compose_dir" -maxdepth 1 -type f \( \
+        -name 'docker-compose*.yml' -o -name 'docker-compose*.yaml' -o \
+        -name 'compose*.yml' -o -name 'compose*.yaml' -o \
+        -name '.env' -o -name '.env.*' -o \
+        -name 'Dockerfile*' \
+    \) -exec cp -a {} "$BACKUP_DIR/$service_name/config/" \;
+    log "  [$service_name] Config files copied, finding containers..."
     
     # Find running containers of this compose project
     local project
