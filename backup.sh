@@ -11,7 +11,7 @@ set -euo pipefail
 # ============ CONFIGURATION ============
 
 NAS_SHARE="//ds418.local/homes/heiko/Backup/openhabian/Script"
-MOUNT_POINT="/home/heiko/NAS/openhabianbackup/"
+MOUNT_POINT="/home/heiko/NAS/openhabianbackup"
 CREDENTIALS_FILE="/etc/openhabian-backup/nas-credentials"
 LOG_FILE="/var/log/openhabian-backup.log"
 BACKUP_RETENTION_DAYS=30
@@ -107,6 +107,7 @@ create_backup_dir() {
 
 backup_openhab() {
     log "Backing up openHAB..."
+    mkdir -p "$BACKUP_DIR/openhab"
     
     # openHAB configuration and data
     local dirs=("/etc/openhab" "/var/lib/openhab" "/opt/openhab")
@@ -141,6 +142,8 @@ backup_docker_service() {
         return 0
     fi
     
+    mkdir -p "$BACKUP_DIR/$service_name/config" "$BACKUP_DIR/$service_name/volumes"
+    
     # Backup compose files and .env
     rsync -a "$compose_dir/" "$BACKUP_DIR/$service_name/config/"
     
@@ -167,6 +170,7 @@ backup_paperless() {
 
 backup_grafana() {
     log "Backing up Grafana..."
+    mkdir -p "$BACKUP_DIR/grafana"
     
     local dirs=("/var/lib/grafana" "/etc/grafana")
     
@@ -180,6 +184,7 @@ backup_grafana() {
 
 backup_influxdb() {
     log "Backing up InfluxDB..."
+    mkdir -p "$BACKUP_DIR/influxdb"
     
     # InfluxDB backup via CLI
     if command -v influx &> /dev/null; then
@@ -195,6 +200,7 @@ backup_influxdb() {
 
 backup_pihole() {
     log "Backing up Pi-hole..."
+    mkdir -p "$BACKUP_DIR/pihole"
     
     local dirs=("/etc/pihole" "/var/www/html/admin")
     
@@ -214,6 +220,7 @@ backup_pihole() {
 
 backup_phoscon() {
     log "Backing up Phoscon/deCONZ..."
+    mkdir -p "$BACKUP_DIR/phoscon"
     
     local dirs=("/var/lib/deconz" "/etc/deconz")
     
