@@ -1,0 +1,271 @@
+#!/usr/bin/env bash
+#
+# openhabian Backup Script
+# Backup various services to NAS via SMB/CIFS
+#
+# Usage: sudo ./backup.sh [service]
+#   service: openhab|opentodo|paperless|grafana|influxdb|pihole|phoscon|all (default)
+
+set -euo pipefail
+
+# ============ CONFIGURATION ============
+
+NAS_SHARE="//ds418.local/homes/heiko/Backup/openhabian"
+MOUNT_POINT="/mnt/nas-backup"
+CREDENTIALS_FILE="/etc/openhabian-backup/nas-credentials"
+LOG_FILE="/var/log/openhabian-backup.log"
+BACKUP_RETENTION_DAYS=30
+
+# Timestamp for this backup run
+TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+BACKUP_DIR="${MOUNT_POINT}/backup_${TIMESTAMP}"
+
+# ============ FUNCTIONS ============
+
+log() {
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1" | tee -a "$LOG_FILE"
+}
+
+check_requirements() {
+    log "Checking requirements..."
+    
+    if [[ $EUID -ne 0 ]]; then
+        log "ERROR: This script must be run as root (use sudo)"
+        exit 1
+    fi
+    
+    if ! command -v mount.cifs &> /dev/null; then
+        log "ERROR: cifs-utils is not installed. Install with: apt install cifs-utils"
+        exit 1
+    fi
+    
+    if [[ ! -f "$CREDENTIALS_FILE" ]]; then
+        log "ERROR: Credentials file not found at $CREDENTIALS_FILE"
+        log "Please create it with:"
+        log "  sudo mkdir -p /etc/openhabian-backup"
+        log "  sudo nano $CREDENTIALS_FILE"
+        log "  Content:"
+        log "    username=heiko"
+        log "    password=YOUR_NAS_PASSWORD"
+        log "  Then: sudo chmod 600 $CREDENTIALS_FILE"
+        exit 1
+    fi
+    
+    log "Requirements OK"
+}
+
+mount_nas() {
+    log "Mounting NAS share $NAS_SHARE..."
+    
+    if mountpoint -q "$MOUNT_POINT"; then
+        log "NAS already mounted at $MOUNT_POINT"
+        return 0
+    fi
+    
+    mkdir -p "$MOUNT_POINT"
+    mount -t cifs "$NAS_SHARE" "$MOUNT_POINT" \
+        -o "credentials=$CREDENTIALS_FILE,vers=3.0,uid=$(id -u),gid=$(id -g)"
+    
+    log "NAS mounted successfully"
+}
+
+umount_nas() {
+    log "Unmounting NAS..."
+    
+    if mountpoint -q "$MOUNT_POINT"; then
+        umount "$MOUNT_POINT"
+        log "NAS unmounted"
+    fi
+}
+
+cleanup() {
+    umount_nas
+}
+
+trap cleanup EXIT
+
+create_backup_dir() {
+    log "Creating backup directory: $BACKUP_DIR"
+    mkdir -p "$BACKUP_DIR"
+}
+
+backup_openhab() {
+    log "Backing up openHAB..."
+    
+    # openHAB configuration and data
+    local dirs=("/etc/openhab" "/var/lib/openhab" "/opt/openhab")
+    
+    for dir in "${dirs[@]}"; do
+        if [[ -d "$dir" ]]; then
+            log "  Backing up $dir"
+            rsync -a --exclude='*.log' "$dir/" "$BACKUP_DIR/openhab/$(basename $dir)/"
+        else
+            log "  WARNING: $dir not found, skipping"
+        fi
+    done
+    
+    # openHAB backup via openhab-cli if available
+    if command -v openhab-cli &> /dev/null; then
+        log "  Creating openHAB backup via CLI..."
+        openhab-cli backup --backup /tmp/openhab_backup.zip || log "  WARNING: openHAB CLI backup failed"
+        if [[ -f /tmp/openhab_backup.zip ]]; then
+            mv /tmp/openhab_backup.zip "$BACKUP_DIR/"
+        fi
+    fi
+}
+
+backup_docker_service() {
+    local service_name=$1
+    local compose_dir=$2
+    
+    log "Backing up Docker service: $service_name"
+    
+    if [[ ! -d "$compose_dir" ]]; then
+        log "  WARNING: $compose_dir not found, skipping"
+        return 0
+    fi
+    
+    # Backup compose files and .env
+    rsync -a "$compose_dir/" "$BACKUP_DIR/$service_name/config/"
+    
+    # Backup Docker volumes for this service
+    local volumes
+    volumes=$(docker inspect "$service_name" --format '{{ range .Mounts }}{{ .Name }}{{ "\n" }}{{ end }}' 2>/dev/null || true)
+    
+    for volume in $volumes; do
+        if [[ -n "$volume" ]]; then
+            log "  Backing up Docker volume: $volume"
+            docker run --rm -v "$volume:/data:ro" -v "$BACKUP_DIR/$service_name/volumes:/backup" \
+                alpine tar czf "/backup/${volume}.tar.gz" -C /data .
+        fi
+    done
+}
+
+backup_opentodo() {
+    backup_docker_service "opentodo" "/opt/opentodo"
+}
+
+backup_paperless() {
+    backup_docker_service "paperless-ngx" "/opt/paperless-ngx"
+}
+
+backup_grafana() {
+    log "Backing up Grafana..."
+    
+    local dirs=("/var/lib/grafana" "/etc/grafana")
+    
+    for dir in "${dirs[@]}"; do
+        if [[ -d "$dir" ]]; then
+            log "  Backing up $dir"
+            rsync -a "$dir/" "$BACKUP_DIR/grafana/$(basename $dir)/"
+        fi
+    done
+}
+
+backup_influxdb() {
+    log "Backing up InfluxDB..."
+    
+    # InfluxDB backup via CLI
+    if command -v influx &> /dev/null; then
+        log "  Creating InfluxDB backup via CLI..."
+        influx backup -portable "$BACKUP_DIR/influxdb/" || log "  WARNING: InfluxDB backup failed"
+    elif [[ -d "/var/lib/influxdb" ]]; then
+        log "  Backing up /var/lib/influxdb"
+        rsync -a /var/lib/influxdb/ "$BACKUP_DIR/influxdb/data/"
+    else
+        log "  WARNING: InfluxDB not found, skipping"
+    fi
+}
+
+backup_pihole() {
+    log "Backing up Pi-hole..."
+    
+    local dirs=("/etc/pihole" "/var/www/html/admin")
+    
+    for dir in "${dirs[@]}"; do
+        if [[ -d "$dir" ]]; then
+            log "  Backing up $dir"
+            rsync -a "$dir/" "$BACKUP_DIR/pihole/$(basename $dir)/"
+        fi
+    done
+    
+    # Pi-hole teleporter backup
+    if command -v pihole &> /dev/null; then
+        log "  Creating Pi-hole teleporter backup..."
+        pihole -a -t "$BACKUP_DIR/pihole/teleporter.zip" || log "  WARNING: Pi-hole teleporter failed"
+    fi
+}
+
+backup_phoscon() {
+    log "Backing up Phoscon/deCONZ..."
+    
+    local dirs=("/var/lib/deconz" "/etc/deconz")
+    
+    for dir in "${dirs[@]}"; do
+        if [[ -d "$dir" ]]; then
+            log "  Backing up $dir"
+            rsync -a "$dir/" "$BACKUP_DIR/phoscon/$(basename $dir)/"
+        fi
+    done
+}
+
+cleanup_old_backups() {
+    log "Cleaning up backups older than $BACKUP_RETENTION_DAYS days..."
+    
+    find "$MOUNT_POINT" -maxdepth 1 -type d -name "backup_*" -mtime +$BACKUP_RETENTION_DAYS -exec rm -rf {} \; 2>/dev/null || true
+}
+
+# ============ MAIN ============
+
+main() {
+    local service=${1:-all}
+    
+    log "=== Backup started ==="
+    check_requirements
+    mount_nas
+    create_backup_dir
+    
+    case "$service" in
+        openhab)
+            backup_openhab
+            ;;
+        opentodo)
+            backup_opentodo
+            ;;
+        paperless)
+            backup_paperless
+            ;;
+        grafana)
+            backup_grafana
+            ;;
+        influxdb)
+            backup_influxdb
+            ;;
+        pihole)
+            backup_pihole
+            ;;
+        phoscon)
+            backup_phoscon
+            ;;
+        all)
+            backup_openhab
+            backup_opentodo
+            backup_paperless
+            backup_grafana
+            backup_influxdb
+            backup_pihole
+            backup_phoscon
+            ;;
+        *)
+            log "ERROR: Unknown service '$service'"
+            log "Usage: $0 [openhab|opentodo|paperless|grafana|influxdb|pihole|phoscon|all]"
+            exit 1
+            ;;
+    esac
+    
+    cleanup_old_backups
+    log "=== Backup completed successfully ==="
+    log "Backup location: $BACKUP_DIR"
+}
+
+main "$@"
