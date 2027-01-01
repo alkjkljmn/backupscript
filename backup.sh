@@ -198,7 +198,7 @@ backup_docker_service() {
     find "$compose_dir" -maxdepth 1 -type f \( \
         -name 'docker-compose*.yml' -o -name 'docker-compose*.yaml' -o \
         -name 'compose*.yml' -o -name 'compose*.yaml' -o \
-        -name '.env' -o -name '.env.*' -o \
+        -name '.env' -o -name '.env.*' -o -name '*.env' -o \
         -name 'Dockerfile*' \
     \) -exec cp -a {} "$BACKUP_DIR/$service_name/config/" \;
     log "  [$service_name] Config files copied, finding containers..."
