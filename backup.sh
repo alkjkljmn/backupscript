@@ -159,8 +159,11 @@ backup_docker_service() {
     
     mkdir -p "$BACKUP_DIR/$service_name/config" "$BACKUP_DIR/$service_name/volumes"
     
-    # Backup compose files and .env
-    rsync_backup "$compose_dir/" "$BACKUP_DIR/$service_name/config/"
+    # Backup compose files and .env, excluding heavy directories
+    rsync_backup --exclude='node_modules/' --exclude='.venv/' --exclude='venv/' \
+        --exclude='__pycache__/' --exclude='.git/' --exclude='dist/' \
+        --exclude='build/' --exclude='.next/' \
+        "$compose_dir/" "$BACKUP_DIR/$service_name/config/"
     
     # Find running containers of this compose project
     local project
