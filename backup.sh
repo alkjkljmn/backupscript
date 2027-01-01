@@ -158,11 +158,11 @@ backup_docker_service() {
 }
 
 backup_opentodo() {
-    backup_docker_service "opentodo" "/opt/opentodo"
+    backup_docker_service "opentodo" "/home/heiko/OpenTodo"
 }
 
 backup_paperless() {
-    backup_docker_service "paperless-ngx" "/opt/paperless-ngx"
+    backup_docker_service "paperless-ngx" "/home/heiko/paperless-ngx"
 }
 
 backup_grafana() {
