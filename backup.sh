@@ -129,7 +129,8 @@ backup_openhab() {
     for dir in "${dirs[@]}"; do
         if [[ -d "$dir" ]]; then
             log "  Backing up $dir"
-            rsync_backup --exclude='*.log' "$dir/" "$BACKUP_DIR/openhab/$(basename $dir)/"
+            mkdir -p "$BACKUP_DIR/openhab$dir"
+            rsync_backup --exclude='*.log' "$dir/" "$BACKUP_DIR/openhab$dir/"
         else
             log "  WARNING: $dir not found, skipping"
         fi
@@ -161,16 +162,43 @@ backup_docker_service() {
     # Backup compose files and .env
     rsync_backup "$compose_dir/" "$BACKUP_DIR/$service_name/config/"
     
-    # Backup Docker volumes for this service
-    local volumes
-    volumes=$(docker inspect "$service_name" --format '{{ range .Mounts }}{{ .Name }}{{ "\n" }}{{ end }}' 2>/dev/null || true)
+    # Find running containers of this compose project
+    local project
+    project=$(basename "$compose_dir" | tr '[:upper:]' '[:lower:]')
+    local containers
+    containers=$(docker ps -q --filter "label=com.docker.compose.project=$project" 2>/dev/null)
     
-    for volume in $volumes; do
-        if [[ -n "$volume" ]]; then
-            log "  Backing up Docker volume: $volume"
-            docker run --rm -v "$volume:/data:ro" -v "$BACKUP_DIR/$service_name/volumes:/backup" \
-                alpine tar czf "/backup/${volume}.tar.gz" -C /data .
-        fi
+    if [[ -z "$containers" ]]; then
+        containers=$(docker ps -q --filter "name=^/${service_name}" 2>/dev/null)
+    fi
+    
+    if [[ -z "$containers" ]]; then
+        log "  WARNING: No running containers found for '$service_name', skipping volumes"
+        return 0
+    fi
+    
+    # Backup all mounts (named volumes and bind mounts) of each container
+    local cid
+    for cid in $containers; do
+        local mounts
+        mounts=$(docker inspect "$cid" --format '{{ range .Mounts }}{{ .Type }}|{{ .Name }}|{{ .Source }}{{ "\n" }}{{ end }}' 2>/dev/null)
+        
+        local type name source
+        while IFS='|' read -r type name source; do
+            [[ -z "$type" ]] && continue
+            if [[ "$type" == "volume" && -n "$name" ]]; then
+                log "  Backing up Docker volume: $name"
+                docker run --rm -v "$name:/data:ro" -v "$BACKUP_DIR/$service_name/volumes:/backup" \
+                    alpine tar czf "/backup/${name}.tar.gz" -C /data . 2>/dev/null || \
+                    log "  WARNING: Failed to backup volume $name"
+            elif [[ "$type" == "bind" && -n "$source" && -d "$source" ]]; then
+                log "  Backing up bind mount: $source"
+                local safe_name
+                safe_name=$(echo "$source" | sed 's|^/||; s|/|_|g')
+                mkdir -p "$BACKUP_DIR/$service_name/volumes/$safe_name"
+                rsync_backup "$source/" "$BACKUP_DIR/$service_name/volumes/$safe_name/"
+            fi
+        done <<< "$mounts"
     done
 }
 
@@ -180,6 +208,36 @@ backup_opentodo() {
 
 backup_paperless() {
     backup_docker_service "paperless-ngx" "/home/heiko/paperless-ngx"
+    
+    # Postgres database dump
+    log "Creating Paperless Postgres dump..."
+    local project
+    project=$(basename "/home/heiko/paperless-ngx" | tr '[:upper:]' '[:lower:]')
+    
+    local pg_container
+    pg_container=$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter "ancestor=postgres" 2>/dev/null | head -1)
+    
+    if [[ -z "$pg_container" ]]; then
+        pg_container=$(docker ps -q --filter "name=postgres" 2>/dev/null | head -1)
+    fi
+    
+    if [[ -z "$pg_container" ]]; then
+        log "  WARNING: Postgres container not found, skipping database dump"
+        return 0
+    fi
+    
+    local dbname dbuser
+    dbname=$(docker exec "$pg_container" env 2>/dev/null | grep -oP 'POSTGRES_DB=\K.*' || echo "paperless")
+    dbuser=$(docker exec "$pg_container" env 2>/dev/null | grep -oP 'POSTGRES_USER=\K.*' || echo "paperless")
+    
+    log "  Dumping database '$dbname' as user '$dbuser'..."
+    mkdir -p "$BACKUP_DIR/paperless-ngx"
+    if docker exec "$pg_container" pg_dump -U "$dbuser" -Fc "$dbname" 2>/dev/null > "$BACKUP_DIR/paperless-ngx/paperless-db.dump"; then
+        log "  Postgres dump saved to paperless-db.dump"
+    else
+        log "  WARNING: Postgres dump failed"
+        rm -f "$BACKUP_DIR/paperless-ngx/paperless-db.dump"
+    fi
 }
 
 backup_grafana() {
@@ -191,7 +249,8 @@ backup_grafana() {
     for dir in "${dirs[@]}"; do
         if [[ -d "$dir" ]]; then
             log "  Backing up $dir"
-            rsync_backup "$dir/" "$BACKUP_DIR/grafana/$(basename $dir)/"
+            mkdir -p "$BACKUP_DIR/grafana$dir"
+            rsync_backup "$dir/" "$BACKUP_DIR/grafana$dir/"
         fi
     done
 }
@@ -200,15 +259,40 @@ backup_influxdb() {
     log "Backing up InfluxDB..."
     mkdir -p "$BACKUP_DIR/influxdb"
     
-    # InfluxDB backup via CLI
-    if command -v influx &> /dev/null; then
-        log "  Creating InfluxDB backup via CLI..."
-        influx backup -portable "$BACKUP_DIR/influxdb/" || log "  WARNING: InfluxDB backup failed"
-    elif [[ -d "/var/lib/influxdb" ]]; then
-        log "  Backing up /var/lib/influxdb"
-        rsync_backup /var/lib/influxdb/ "$BACKUP_DIR/influxdb/data/"
-    else
-        log "  WARNING: InfluxDB not found, skipping"
+    local backed_up=false
+    
+    # InfluxDB 1.x: influxd backup
+    if command -v influxd &> /dev/null; then
+        log "  Trying influxd backup (1.x)..."
+        if influxd backup -portable "$BACKUP_DIR/influxdb/" 2>/dev/null; then
+            backed_up=true
+        else
+            log "  influxd backup failed, trying alternatives"
+        fi
+    fi
+    
+    # InfluxDB 2.x: influx backup
+    if [[ "$backed_up" == false ]] && command -v influx &> /dev/null; then
+        log "  Trying influx backup (2.x)..."
+        if influx backup -portable "$BACKUP_DIR/influxdb/" 2>/dev/null; then
+            backed_up=true
+        fi
+    fi
+    
+    # Fallback: copy data directory
+    if [[ "$backed_up" == false ]]; then
+        for dir in /var/lib/influxdb /var/lib/influxdb2; do
+            if [[ -d "$dir" ]]; then
+                log "  Backing up $dir"
+                rsync_backup "$dir/" "$BACKUP_DIR/influxdb/data/"
+                backed_up=true
+                break
+            fi
+        done
+    fi
+    
+    if [[ "$backed_up" == false ]]; then
+        log "  WARNING: InfluxDB not found or backup failed, skipping"
     fi
 }
 
@@ -221,15 +305,10 @@ backup_pihole() {
     for dir in "${dirs[@]}"; do
         if [[ -d "$dir" ]]; then
             log "  Backing up $dir"
-            rsync_backup "$dir/" "$BACKUP_DIR/pihole/$(basename $dir)/"
+            mkdir -p "$BACKUP_DIR/pihole$dir"
+            rsync_backup "$dir/" "$BACKUP_DIR/pihole$dir/"
         fi
     done
-    
-    # Pi-hole teleporter backup
-    if command -v pihole &> /dev/null; then
-        log "  Creating Pi-hole teleporter backup..."
-        pihole -a -t "$BACKUP_DIR/pihole/teleporter.zip" || log "  WARNING: Pi-hole teleporter failed"
-    fi
 }
 
 backup_phoscon() {
@@ -241,7 +320,8 @@ backup_phoscon() {
     for dir in "${dirs[@]}"; do
         if [[ -d "$dir" ]]; then
             log "  Backing up $dir"
-            rsync_backup "$dir/" "$BACKUP_DIR/phoscon/$(basename $dir)/"
+            mkdir -p "$BACKUP_DIR/phoscon$dir"
+            rsync_backup "$dir/" "$BACKUP_DIR/phoscon$dir/"
         fi
     done
 }
