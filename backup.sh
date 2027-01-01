@@ -125,6 +125,19 @@ write_restore_note() {
     cat > "$target_dir/RESTORE.txt"
 }
 
+# Create a tar.gz archive of a directory, preserving permissions.
+# Usage: create_tar_backup <source_dir> <target_dir> <archive_name> [extra tar opts]
+create_tar_backup() {
+    local source_dir=$1
+    local target_dir=$2
+    local target_name=$3
+    shift 3
+    mkdir -p "$target_dir"
+    log "  Creating archive: $target_name.tar.gz"
+    tar czf "$target_dir/$target_name.tar.gz" -C / "$@" "${source_dir#/}" || \
+        log "  WARNING: Failed to create archive for $source_dir"
+}
+
 backup_openhab() {
     log "Backing up openHAB..."
     mkdir -p "$BACKUP_DIR/openhab"
@@ -135,8 +148,9 @@ backup_openhab() {
     for dir in "${dirs[@]}"; do
         if [[ -d "$dir" ]]; then
             log "  Backing up $dir"
-            mkdir -p "$BACKUP_DIR/openhab$dir"
-            rsync_backup --exclude='*.log' "$dir/" "$BACKUP_DIR/openhab$dir/"
+            local name
+            name=$(echo "$dir" | sed 's|^/||; s|/|-|g')
+            create_tar_backup "$dir" "$BACKUP_DIR/openhab" "$name" --exclude='*.log'
         else
             log "  WARNING: $dir not found, skipping"
         fi
@@ -158,10 +172,10 @@ openHAB Restore
 Option A - CLI Backup (openhab_backup.zip):
   openhab-cli restore --backup openhab_backup.zip
 
-Option B - Manuelle Dateien:
+Option B - Archive (Permissions bleiben erhalten):
   1. Stoppe openHAB: sudo systemctl stop openhab
-  2. Kopiere etc/openhab/ nach /etc/openhab/
-  3. Kopiere var/lib/openhab/ nach /var/lib/openhab/
+  2. tar xzf etc-openhab.tar.gz -C /
+  3. tar xzf var-lib-openhab.tar.gz -C /
   4. Starte openHAB: sudo systemctl start openhab
 EOF
 }
@@ -223,8 +237,7 @@ backup_docker_service() {
                 log "  Backing up bind mount: $source"
                 local safe_name
                 safe_name=$(echo "$source" | sed 's|^/||; s|/|_|g')
-                mkdir -p "$BACKUP_DIR/$service_name/volumes/$safe_name"
-                rsync_backup "$source/" "$BACKUP_DIR/$service_name/volumes/$safe_name/"
+                create_tar_backup "$source" "$BACKUP_DIR/$service_name/volumes" "$safe_name"
             fi
         done <<< "$mounts"
     done
@@ -240,7 +253,8 @@ $service_name Restore
    - .tar.gz Dateien: docker volume create <name>, dann:
      docker run --rm -v <name>:/data:ro -v \$(pwd)/volumes:/backup \\
        alpine tar xzf /backup/<name>.tar.gz -C /data
-   - Verzeichnisse (z.B. home_heiko_...): Inhalt zurück zum Originalpfad kopieren
+   - Bind-Mount Archive (z.B. home_heiko_paperless-ngx_media.tar.gz):
+     tar xzf volumes/<name>.tar.gz -C /
 
 3. Container starten:
    cd $compose_dir && docker compose up -d
@@ -261,10 +275,10 @@ Paperless-ngx Restore
 1. Postgres Database (paperless-db.dump):
    docker exec <postgres-container> pg_restore -U paperless -d paperless -Fc < paperless-db.dump
 
-2. Dateien (siehe auch RESTORE.txt im übergeordneten Docker-Abschnitt):
+2. Dateien:
    - config/ nach /home/heiko/paperless-ngx/ kopieren
-   - volumes/home_heiko_paperless-ngx_media/ nach /home/heiko/paperless-ngx/media/
-   - volumes/home_heiko_paperless-ngx_consume/ nach /home/heiko/paperless-ngx/consume/
+   - tar xzf volumes/home_heiko_paperless-ngx_media.tar.gz -C /
+   - tar xzf volumes/home_heiko_paperless-ngx_consume.tar.gz -C /
 
 3. Container starten:
    cd /home/heiko/paperless-ngx && docker compose up -d
@@ -319,8 +333,11 @@ backup_grafana() {
     for dir in "${dirs[@]}"; do
         if [[ -d "$dir" ]]; then
             log "  Backing up $dir"
-            mkdir -p "$BACKUP_DIR/grafana$dir"
-            rsync_backup "$dir/" "$BACKUP_DIR/grafana$dir/"
+            local name
+            name=$(echo "$dir" | sed 's|^/||; s|/|-|g')
+            create_tar_backup "$dir" "$BACKUP_DIR/grafana" "$name"
+        else
+            log "  WARNING: $dir not found, skipping"
         fi
     done
     
@@ -329,8 +346,8 @@ Grafana Restore
 ===============
 
 1. Stoppe Grafana: sudo systemctl stop grafana-server
-2. Kopiere var/lib/grafana/ nach /var/lib/grafana/
-3. Kopiere etc/grafana/ nach /etc/grafana/
+2. tar xzf var-lib-grafana.tar.gz -C /
+3. tar xzf etc-grafana.tar.gz -C /
 4. Starte Grafana: sudo systemctl start grafana-server
 EOF
 }
@@ -359,12 +376,14 @@ backup_influxdb() {
         fi
     fi
     
-    # Fallback: copy data directory
+    # Fallback: archive data directory
     if [[ "$backed_up" == false ]]; then
         for dir in /var/lib/influxdb /var/lib/influxdb2; do
             if [[ -d "$dir" ]]; then
                 log "  Backing up $dir"
-                rsync_backup "$dir/" "$BACKUP_DIR/influxdb/data/"
+                local name
+                name=$(echo "$dir" | sed 's|^/||; s|/|-|g')
+                create_tar_backup "$dir" "$BACKUP_DIR/influxdb" "$name"
                 backed_up=true
                 break
             fi
@@ -382,9 +401,9 @@ InfluxDB Restore
 Variante A - Portable Backup (.manifest + .tar.gz Dateien):
   influxd restore -portable ./influxdb/
 
-Variante B - Datenverzeichnis (data/):
+Variante B - Datenverzeichnis Archiv:
   1. Stoppe InfluxDB
-  2. Kopiere data/ nach /var/lib/influxdb/ (1.x) oder /var/lib/influxdb2/ (2.x)
+  2. tar xzf var-lib-influxdb.tar.gz -C /  (oder var-lib-influxdb2.tar.gz)
   3. Starte InfluxDB
 EOF
 }
@@ -398,8 +417,11 @@ backup_pihole() {
     for dir in "${dirs[@]}"; do
         if [[ -d "$dir" ]]; then
             log "  Backing up $dir"
-            mkdir -p "$BACKUP_DIR/pihole$dir"
-            rsync_backup "$dir/" "$BACKUP_DIR/pihole$dir/"
+            local name
+            name=$(echo "$dir" | sed 's|^/||; s|/|-|g')
+            create_tar_backup "$dir" "$BACKUP_DIR/pihole" "$name"
+        else
+            log "  WARNING: $dir not found, skipping"
         fi
     done
     
@@ -408,8 +430,8 @@ Pi-hole Restore
 ===============
 
 1. Stoppe Pi-hole
-2. Kopiere etc/pihole/ nach /etc/pihole/ (inkl. gravity.db)
-3. Kopiere var/www/html/admin/ nach /var/www/html/admin/
+2. tar xzf etc-pihole.tar.gz -C /  (inkl. gravity.db)
+3. tar xzf var-www-html-admin.tar.gz -C /
 4. Starte Pi-hole
 EOF
 }
@@ -423,8 +445,9 @@ backup_phoscon() {
     for dir in "${dirs[@]}"; do
         if [[ -d "$dir" ]]; then
             log "  Backing up $dir"
-            mkdir -p "$BACKUP_DIR/phoscon$dir"
-            rsync_backup "$dir/" "$BACKUP_DIR/phoscon$dir/"
+            local name
+            name=$(echo "$dir" | sed 's|^/||; s|/|-|g')
+            create_tar_backup "$dir" "$BACKUP_DIR/phoscon" "$name"
         else
             log "  WARNING: $dir not found, skipping"
         fi
@@ -435,9 +458,8 @@ Phoscon/deCONZ Restore
 ======================
 
 1. Stoppe deCONZ: sudo systemctl stop deconz
-2. Kopiere den Inhalt von .local/share/dresden-elektronik/deCONZ/
-   nach /home/openhabian/.local/share/dresden-elektronik/deCONZ/
-   (inkl. zll.db, config.ini, cert.pem, key.pem)
+2. tar xzf home-openhabian-.local-share-dresden-elektronik-deCONZ.tar.gz -C /
+   (enthält zll.db, config.ini, cert.pem, key.pem)
 3. Starte deCONZ: sudo systemctl start deconz
 EOF
 }
