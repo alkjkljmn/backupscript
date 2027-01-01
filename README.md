@@ -78,7 +78,7 @@ Passe diese Variablen im Skript an:
 
 | Variable | Beschreibung | Standard |
 |----------|-------------|----------|
-| `NAS_SHARE` | NAS-Pfad | `//ds418.local/homes/heiko/Backup/openhabian` |
+| `NAS_SHARE` | NAS-Pfad | `//ds418.local/homes/heiko/Backup/openhabian/Script` |
 | `MOUNT_POINT` | Mountpunkt | `/mnt/nas-backup` |
 | `CREDENTIALS_FILE` | Credentials-Pfad | `/etc/openhabian-backup/nas-credentials` |
 | `BACKUP_RETENTION_DAYS` | Tage bis Löschung | `30` |
