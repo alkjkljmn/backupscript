@@ -129,7 +129,8 @@ backup_openhab() {
     for dir in "${dirs[@]}"; do
         if [[ -d "$dir" ]]; then
             log "  Backing up $dir"
-            rsync_backup --exclude='*.log' "$dir/" "$BACKUP_DIR/openhab/$(basename $dir)/"
+            mkdir -p "$BACKUP_DIR/openhab$dir"
+            rsync_backup --exclude='*.log' "$dir/" "$BACKUP_DIR/openhab$dir/"
         else
             log "  WARNING: $dir not found, skipping"
         fi
@@ -191,7 +192,8 @@ backup_grafana() {
     for dir in "${dirs[@]}"; do
         if [[ -d "$dir" ]]; then
             log "  Backing up $dir"
-            rsync_backup "$dir/" "$BACKUP_DIR/grafana/$(basename $dir)/"
+            mkdir -p "$BACKUP_DIR/grafana$dir"
+            rsync_backup "$dir/" "$BACKUP_DIR/grafana$dir/"
         fi
     done
 }
@@ -246,7 +248,8 @@ backup_pihole() {
     for dir in "${dirs[@]}"; do
         if [[ -d "$dir" ]]; then
             log "  Backing up $dir"
-            rsync_backup "$dir/" "$BACKUP_DIR/pihole/$(basename $dir)/"
+            mkdir -p "$BACKUP_DIR/pihole$dir"
+            rsync_backup "$dir/" "$BACKUP_DIR/pihole$dir/"
         fi
     done
 }
@@ -260,7 +263,8 @@ backup_phoscon() {
     for dir in "${dirs[@]}"; do
         if [[ -d "$dir" ]]; then
             log "  Backing up $dir"
-            rsync_backup "$dir/" "$BACKUP_DIR/phoscon/$(basename $dir)/"
+            mkdir -p "$BACKUP_DIR/phoscon$dir"
+            rsync_backup "$dir/" "$BACKUP_DIR/phoscon$dir/"
         fi
     done
 }
