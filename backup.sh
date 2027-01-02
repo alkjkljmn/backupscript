@@ -8,6 +8,9 @@
 
 set -euo pipefail
 
+# Ensure sbin directories are in PATH (cron has minimal PATH)
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
+
 # ============ CONFIGURATION ============
 
 NAS_SHARE="//ds418.local/homes/heiko/Backup/openhabian/Script"
